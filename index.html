@@ -246,10 +246,10 @@ details summary{cursor:pointer;color:var(--sub);font-size:13px}
 <script id="feedback" type="application/json">""</script>
 <script>
 'use strict';
-const MODE='phone', BUILD='2026-10-08 23:05', PC=MODE==='pc';
-const EXAM='2027-01-16', CHECK='2026-10-31', FINAL_DAYS=10; /* 本番の10日前から「直前総ざらい」。復習間隔はその日を超えない */
-const DEFAULT_ALLOC={math:30,kobun:30,chem:20,phys:20,kanbun:0,geo:0,info:0,kiki:0}; /* 新規カードの教科配分(%)。10/7の科目別方針: 伸び代は国語・数学・物理・化学 */
-const DEFAULT_PRIO=['数II・指数対数','数II・微分積分','数IA・図形の性質','物理・波・波の性質','物理・波・音','物理・波・光','地理・地形図','地理・災害/地図']; /* 模試で60%未満だった分野(10/5分析) — 新規を先に出す */
+const MODE='phone', BUILD='2026-12-13 15:44', PC=MODE==='pc';
+const EXAM='2027-01-16', CHECK='2026-11-30', FINAL_DAYS=10, NEW_END='2026-12-31', LEECH=3; /* v3.3: 新規は12/31で締切(以後は復習だけ)。3回以上忘れたカードは「要対策」 */ /* 本番の10日前から「直前総ざらい」。復習間隔はその日を超えない */
+const DEFAULT_ALLOC={chem:30,kobun:30,math:20,kanbun:10,phys:10,geo:0,info:0,kiki:0}; /* 新規カードの教科配分(%)。11/15の計画: 化学=880の要・古文漢文・数学の公式。英語・地理・情報は守れているので足さない */
+const DEFAULT_PRIO=['数B・統計','数IA・データ','数IA・図形と計量','数II・三角関数','化学・理論・平衡','化学・理論・酸塩基平衡','化学・理論・溶解度積','化学・理論・電池','化学・有機・異性体','化学・有機・構造決定','化学・有機・脂肪族','化学・有機・芳香族','古文・助動詞','古文・識別','漢文・再読文字','漢文・否定','漢文・反語','物理・親','物理・子','物理・事故']; /* 11/15の計画の重点 — 同じ教科の中で新規を先に出す */
 /* ---------- storage ---------- */
 const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
 const K={prog:'kh_prog_v1',log:'kh_log_v1',set:'kh_set_v1',meta:'kh_meta_v1',dev:'kh_dev_v1',custom:'kh_custom_v1',memo:'kh_memo_v1'};
@@ -260,6 +260,7 @@ const SET=Object.assign({tab:'study',deckSel:'math',deck:{},scope:'today',min:0,
 if(!SET.deck||typeof SET.deck!=='object')SET.deck={};
 if(!SET.alloc||typeof SET.alloc!=='object')SET.alloc=Object.assign({},DEFAULT_ALLOC);
 if(!Array.isArray(SET.prio))SET.prio=DEFAULT_PRIO.slice();
+if((SET.planVer||0)<20261115){SET.alloc=Object.assign({},DEFAULT_ALLOC);SET.prio=DEFAULT_PRIO.slice();SET.planVer=20261115;LS.set(K.set,JSON.stringify(SET));} /* 11/15の計画に合わせて、配分と優先分野を一度だけ初期値に戻す */
 let DEVICE=LS.get(K.dev); if(!DEVICE){DEVICE=(PC?'PC-':'スマホ-')+Math.random().toString(36).slice(2,6).toUpperCase();LS.set(K.dev,DEVICE);}
 const save={prog(){LS.set(K.prog,JSON.stringify(PROG))},log(){LS.set(K.log,JSON.stringify(LOG))},set(){LS.set(K.set,JSON.stringify(SET))},
   meta(){LS.set(K.meta,JSON.stringify(META))},custom(){LS.set(K.custom,JSON.stringify(CUSTOM))},memo(){LS.set(K.memo,JSON.stringify(MEMO))}};
@@ -291,10 +292,12 @@ const IV=[10*60000,DAY,3*DAY,7*DAY,14*DAY,30*DAY,90*DAY], GRAD=7;
 function ivLabel(ms){if(ms<3600000)return Math.max(1,Math.round(ms/60000))+'分';const h=Math.round(ms/3600000);if(h<24)return h+'時間';return Math.round(ms/DAY)+'日';}
 /* 本番の FINAL_DAYS 日前(=総ざらい開始日)。復習の次回がこれを超えるなら、この日に寄せる。定着カードもこの日にもう一度出す */
 function finalDate(){const d=new Date(EXAM+'T00:00:00');d.setDate(d.getDate()-FINAL_DAYS);return d.getTime();}
-function capDue(due){if(!SET.capExam)return due;const f=finalDate();if(now()>=f)return due;return(due==null||due>f)?f:due;}
+function examEve(){const d=new Date(EXAM+'T00:00:00');d.setDate(d.getDate()-2);return d.getTime();}
+/* 1/6より前: 次回は1/6を超えない。1/6以降(直前期): 次回は1/14を超えない(本番前にもう一度見る)。定着カードは直前期には出さない */
+function capDue(due,grad){if(!SET.capExam)return due;const f=finalDate();if(now()>=f){if(grad)return due;const e=examEve();return(due!=null&&due>e&&now()<e)?e:due;}return(due==null||due>f)?f:due;}
 function nextState(id,r){const st=PROG[id];const cur=st&&st.box!=null?st.box:-1;const t=now();let nb,due;
   if(r===1){nb=0;due=t+IV[0];}else if(r===2){nb=Math.max(0,cur);due=t+Math.max(IV[0],Math.round((IV[nb]||IV[0])*0.4));}
-  else{nb=cur+(r===3?1:2);if(nb>=GRAD){nb=GRAD;due=capDue(null);}else due=capDue(t+IV[nb]);}
+  else{nb=cur+(r===3?1:2);if(nb>=GRAD){nb=GRAD;due=capDue(null,true);}else due=capDue(t+IV[nb]);}
   const e={box:nb,due,n:(st&&st.n||0)+1,lap:(st&&st.lap||0)+(r===1?1:0),ok:(st&&st.ok||0)+(r>=3?1:0),t};
   if(st&&st.f1!=null)e.f1=st.f1;else if(!st)e.f1=r;return e;}
 function previewLabel(id,r){const s=nextState(id,r);if(s.box>=GRAD)return s.due?'定着→直前':'定着';const f=finalDate();return(SET.capExam&&s.due===f&&now()<f)?'直前('+ivLabel(s.due-now())+')':ivLabel(s.due-now());}
@@ -320,7 +323,7 @@ const isWrite=i=>{if(!SET.writeMode)return false;const D=DECK[i.deck];return !!(
 const isPrio=i=>SET.prio.includes(i.sub);
 const allocOf=d=>{const D=DECK[d];if(!D||D.aux)return 0;const v=SET.alloc[d];return v==null?0:+v;};
 /* 新規カードを教科配分(%)で n 枚選ぶ。配分0の教科からは、配分>0の教科が尽きた時だけ出す。各教科内は 優先分野 → Lv → id 順 */
-function pickNew(nw,n){if(n<=0||!nw.length)return[];const by={};nw.forEach(i=>(by[i.deck]=by[i.deck]||[]).push(i));
+function pickNew(nw,n){if(n<=0||!nw.length)return[];if(narrowOn()){const f=nw.filter(isPrio);if(f.length)nw=f;} /* 絞り込み中は優先分野からだけ */const by={};nw.forEach(i=>(by[i.deck]=by[i.deck]||[]).push(i));
   const key=i=>(isPrio(i)?0:1)*10+(i.lv||1);Object.values(by).forEach(a=>a.sort((x,y)=>key(x)-key(y)||x.id.localeCompare(y.id)));
   const decks=Object.keys(by);if(decks.length===1)return by[decks[0]].slice(0,n);
   let w=Object.fromEntries(decks.map(d=>[d,allocOf(d)]));if(!Object.values(w).some(v=>v>0))w=Object.fromEntries(decks.map(d=>[d,1]));
@@ -332,13 +335,15 @@ function pickNew(nw,n){if(n<=0||!nw.length)return[];const by={};nw.forEach(i=>(b
     out.push(by[best][pos[best]++]);}
   return out;}
 const LVS=[[1,'⭐ Lv1 最重要','共テでほぼ毎年問われる核。まずここだけ'],[2,'Lv1〜2 標準まで','8〜9割に必要な標準知識まで'],[3,'全部 Lv1〜3','発展・細部まで(9割超えの仕上げ)']];
-function lvCard(){const B=budget();const over=B.need>SET.newN;
+function lvCard(){const B=budget();const over=newOpen()&&B.need>SET.newN;
   const alloc=DECKS.filter(d=>!d.aux&&B.byDeck[d.id]).map(d=>`<span class="pill" style="color:${d.color}">${esc(d.name)} ${B.byDeck[d.id]}${allocOf(d.id)?` <small>(${allocOf(d.id)}%)</small>`:''}</span>`).join('');
   return`<div class="card"><h2 style="margin:0">学習レベル <span class="muted" style="font-weight:400;font-size:13px">選んだレベルが 今日のメニュー・毎日枠・カスタム学習 の全部に効く</span></h2><div class="lvrow">${LVS.map(([v,l,d])=>{const L=MAIN().filter(i=>(i.lv||1)<=v),c=counts(L),pct=c.total?Math.round(100*(c.total-c.new)/c.total):0;
   return`<button class="lvbtn ${SET.lvMax===v?'on':''}" data-act="lvg" data-v="${v}"><b>${l}</b><span>${c.total}枚 · 着手${pct}% · 定着${c.done}${c.due?' · 期限'+c.due:''}</span><small>${d}</small><i style="width:${pct}%"></i></button>`;}).join('')}</div>
-  <h3 style="margin-top:14px">本番までの予算 <span class="muted" style="font-weight:400">今のレベルの未学習を、総ざらい開始(1/${6})までの${B.study}日で回し切るには</span></h3>
-  <div class="budget"><div><b>${B.fresh}</b>未学習(Lv≤${SET.lvMax})</div><div class="${over?'ng':'ok'}"><b>${B.need}枚/日</b>必要な新規</div><div><b>${SET.newN}枚/日</b>今の新規上限${over?` <button class="chip" data-act="set" data-k="newN" data-v="${Math.min(100,Math.ceil(B.need/5)*5)}">→ ${Math.min(100,Math.ceil(B.need/5)*5)} にする</button>`:''}</div><div><b>${B.pace?B.pace+'枚/日':'—'}</b>直近14日の実績${B.finish?` · このままだと${B.finish}日`:''}</div></div>
-  <div class="chiprow" style="margin-top:8px">${alloc}</div><p class="tiny" style="margin:4px 0 0">${over?`<b class="ng">今の上限では回り切らない。</b>新規上限を上げるか、配分0の教科(地理・情報)は模試で守れているので後回しのまま。`:'このペースなら間に合う。'}教科配分と優先分野は設定で変えられる。聞き流し確認(${ITEMS.filter(isAux).length}枚)は補助デッキなので予算に入れていない。</p></div>`;}
+  <h3 style="margin-top:14px">新規の予算 <span class="muted" style="font-weight:400">${newOpen()?`配分のある教科の未学習を、新規の締切(12/31)までの${B.study}日で入れ切るには`:'12/31で新規は締め切り。ここからは復習と要対策だけ'}</span></h3>
+  ${newOpen()?`<div class="budget"><div><b>${B.fresh}</b>未学習(Lv≤${SET.lvMax}${B.nar?'・優先分野':''})</div><div class="${over?'ng':'ok'}"><b>${B.need}枚/日</b>必要な新規</div><div><b>${SET.newN}枚/日</b>今の新規上限${over?` <button class="chip" data-act="set" data-k="newN" data-v="${Math.min(100,Math.ceil(B.need/5)*5)}">→ ${Math.min(100,Math.ceil(B.need/5)*5)} にする</button>`:''}</div><div><b>${B.pace?B.pace+'枚/日':'—'}</b>直近14日の実績${B.finish?` · このままだと${B.finish}日`:''}</div></div>
+  <div class="chiprow" style="margin-top:8px"><label class="f">新規の範囲</label>${[['auto','自動'],['prio','優先分野だけ'],['all','全分野']].map(([v,l])=>`<button class="chip ${(SET.newScope||'auto')===v?'on':''}" data-act="set" data-k="newScope" data-v="${v}">${l}</button>`).join('')}</div>
+  <div class="chiprow" style="margin-top:4px">${alloc}</div><p class="tiny" style="margin:4px 0 0">${B.nar?`<b class="warn">絞り込み中:</b> 全分野の未学習 ${B.allN}枚は12/31までに入り切らないので、新規は優先分野からだけ出す(残り ${B.cut}枚は後回し)。中途半端に広く入れるより、入れた分を本番まで確実に残す方が点になる。`:over?`<b class="ng">今の上限では回り切らない。</b>上限を上げるか「優先分野だけ」にする。`:'このペースなら間に合う。'}教科配分と優先分野は設定で変えられる。聞き流し確認(${ITEMS.filter(isAux).length}枚)は補助デッキなので予算に入れていない。</p>`
+  :`<p class="tiny" style="margin:6px 0 0">新規は締め切った。未学習 ${B.allN}枚は本番では深追いしない。毎日枠・今日の分は復習と要対策だけになる(どうしても入れたいときはカスタム学習の「新規のみ」)。</p>`}</div>`;}
 function subsOf(d){const s=[];itemsOf(d).forEach(i=>{if(!s.includes(i.sub))s.push(i.sub);});return s;}
 function cfg(d){return SET.deck[d]||(SET.deck[d]={subs:[],lv:3});}
 function counts(list){const c={total:list.length,new:0,weak:0,learn:0,near:0,done:0,due:0};list.forEach(i=>{c[stateOf(i.id)]++;if(isDue(i.id))c.due++;});return c;}
@@ -359,28 +364,36 @@ function diagnose(a){if(a.touched===0)return{cls:'none',label:'未着手'};if(a.
   if(a.rate>=85)return{cls:'strong',label:'順調'};return{cls:'mid',label:'標準'};}
 function weakSubs(){const out=[];DECKS.forEach(d=>subsOf(d.id).forEach(s=>{const a=subAgg(itemsOf(d.id).filter(i=>i.sub===s));if(a.n>=8&&(a.rate<75||a.weak>=3))out.push({deck:d.id,sub:s,a});}));return out.sort((x,y)=>(x.a.rate??100)-(y.a.rate??100));}
 /* ---------- queue ---------- */
+const newOpen=()=>ymd()<=NEW_END; /* 新規を自動で入れる期間 */
+const isLeech=id=>{const p=PROG[id];return !!(p&&(p.lap||0)>=LEECH&&p.box!=null&&p.box<GRAD);};
+/* 復習の順番: 忘れやすい順(失敗回数・箱の低さ・優先分野・遅れ日数)。時間切れで終わっても危ないカードから先に済む */
+function risk(i){const p=PROG[i.id];const od=Math.max(0,(now()-p.due)/DAY);return Math.min(4,p.lap||0)*3+(p.box<=1?4:p.box<=3?2:0)+(isPrio(i)?2:0)+Math.min(4,od)+Math.random()*1.5;}
+const riskSort=a=>a.map(i=>[i,risk(i)]).sort((x,y)=>y[1]-x[1]).map(x=>x[0]);
 function buildQueue(list,o){
   const due=list.filter(i=>isDue(i.id)).sort((a,b)=>PROG[a.id].due-PROG[b.id].due);
   const nw=list.filter(i=>!PROG[i.id]);
   const weak=list.filter(i=>stateOf(i.id)==='weak');
   let q;
-  if(o.scope==='review')q=shuffle(due);
+  if(o.scope==='review')q=riskSort(due);
   else if(o.scope==='new')q=pickNew(nw,o.newN||20);
   else if(o.scope==='weak')q=shuffle(weak).concat(shuffle(due.filter(i=>stateOf(i.id)!=='weak')));
   else if(o.scope==='all')q=shuffle(list);
-  else if(o.scope==='worst')q=list.filter(i=>PROG[i.id]&&PROG[i.id].lap>0).sort((a,b)=>PROG[b.id].lap-PROG[a.id].lap);
+  else if(o.scope==='worst')q=list.filter(i=>PROG[i.id]&&PROG[i.id].lap>0).sort((a,b)=>(isLeech(b.id)-isLeech(a.id))||PROG[b.id].lap-PROG[a.id].lap||PROG[a.id].box-PROG[b.id].box);
   else if(o.scope==='final')q=shuffle(list.filter(i=>PROG[i.id]&&PROG[i.id].box>=4)); /* 直前総ざらい: 定着・定着間近を全部もう一度 */
-  else q=shuffle(due).concat(pickNew(nw,o.newN||0));
+  else q=riskSort(due).concat(pickNew(nw,newOpen()?(o.newN||0):0)); /* 今日の分: 12/31を過ぎたら新規は自動では入れない(「新規のみ」を選べば出せる) */
   if(o.lim)q=q.slice(0,o.lim);
   return q.map(i=>i.id);}
 function estimate(){const q=buildQueue(pool(),SET);const nw=q.filter(id=>!PROG[id]).length;const sec=q.length*avgSec()+nw*avgSec()*0.3;return{n:q.length,nw,min:Math.max(1,Math.round(sec/60))};}
 const PRESETS={night:{label:'🌙 夜のメイン',scope:'today',newN:20,min:25,lim:0},morning:{label:'☀️ 朝の復習',scope:'review',newN:0,min:10,lim:0},quick:{label:'⚡ すきま5分',scope:'today',newN:0,min:5,lim:30},weak:{label:'♻️ 苦手だけ',scope:'weak',newN:0,min:0,lim:30},lv1:{label:'⭐ 最重要を新規10',scope:'new',newN:10,min:0,lim:10,lv:1},final:{label:'🏁 直前総ざらい',scope:'final',newN:0,min:0,lim:0,lv:1,late:true}};
 function applyPreset(k){const P=PRESETS[k];SET.preset=k;SET.scope=P.scope;SET.newN=P.newN;SET.min=P.min;SET.lim=P.lim;if(P.lv)SET.lvMax=P.lv;save.set();}
 /* 本番までに回せる枚数の予算 */
-function budget(){const D=daysTo(EXAM),study=Math.max(1,D-FINAL_DAYS);const fresh=LVI().filter(i=>!PROG[i.id]);const need=Math.ceil(fresh.length/study);
+/* 新規の絞り込み: auto=全部は間に合わない時だけ優先分野に絞る / prio=常に優先分野だけ / all=絞らない */
+function freshAll(){return LVI().filter(i=>!PROG[i.id]&&allocOf(i.deck)>0);}
+function narrowOn(){const m=SET.newScope||'auto';if(m==='prio')return true;if(m==='all')return false;const st=Math.max(1,daysTo(NEW_END)+1);return Math.ceil(freshAll().length/st)>SET.newN;}
+function budget(){const D=daysTo(EXAM),study=Math.max(1,daysTo(NEW_END)+1);const all=freshAll();const nar=narrowOn();const pf=all.filter(isPrio);const fresh=nar&&pf.length?pf:all; /* 配分0の教科(地理・情報)は数えない */const need=Math.ceil(fresh.length/study);
   const byDeck={};fresh.forEach(i=>byDeck[i.deck]=(byDeck[i.deck]||0)+1);
   const pace=(()=>{let n=0,d=0;for(let k=1;k<=14;k++){const l=LOG[ymd(dayN(-k))];if(l&&l.nw){n+=l.nw;d++;}}return d?Math.round(n/d):0;})();
-  return{D,study,fresh:fresh.length,need,byDeck,pace,finish:pace?Math.ceil(fresh.length/pace):null};}
+  return{D,study,fresh:fresh.length,need,byDeck,pace,finish:pace?Math.ceil(fresh.length/pace):null,nar,allN:all.length,cut:all.length-fresh.length};}
 /* ---------- today message ---------- */
 function todayMsg(){const t=dayLog(),st=streak();const remW=Math.max(0,SET.dailyGoal-t.w),remM=Math.max(0,SET.timeGoal-Math.round(t.ms/60000));const due=LVI().filter(i=>isDue(i.id)).length;
   if(t.w===0&&st>0)return{cls:'warn',html:`🔥 <b>${st}日連続</b>で続いている。今日はまだ0項目 — 毎日枠を1つだけでも回して記録を切らさない${due?`(期限到来 ${due})`:''}。`};
@@ -393,37 +406,37 @@ const TABS=[['study','学習','📚'],['stats','統計','📊'],['analysis','分
 let TAB=SET.tab||'study';
 function renderNav(){const due=LVI().filter(i=>isDue(i.id)).length;
   $('nav').innerHTML=TABS.map(([id,n,ic])=>`<button class="${id===TAB?'on':''}" data-tab="${id}"><i>${ic}</i>${n}${id==='study'&&due?` <small>${PC?'('+due+')':due}</small>`:''}</button>`).join('');
-  const t=dayLog();$('todayInfo').textContent=t.w?(PC?`今日 ${t.w}項目 · ${Math.round(t.ms/60000)}分 · 想起率${pct(t.r[2]+t.r[3],t.n)}%`:`今日 ${t.w}項目 · ${Math.round(t.ms/60000)}分`):(PC?'今日 0項目':'本番まで'+daysTo(EXAM)+'日');$('buildTag').textContent='v3.1 · '+MAIN().length+'枚';
+  const t=dayLog();$('todayInfo').textContent=t.w?(PC?`今日 ${t.w}項目 · ${Math.round(t.ms/60000)}分 · 想起率${pct(t.r[2]+t.r[3],t.n)}%`:`今日 ${t.w}項目 · ${Math.round(t.ms/60000)}分`):(PC?'今日 0項目':'本番まで'+daysTo(EXAM)+'日');$('buildTag').textContent='v3.3 · '+MAIN().length+'枚';
   document.body.classList.toggle('studying',!!(S&&!S.ended));['left','right'].forEach(x=>document.body.classList.toggle('hand-'+x,SET.hand===x));}
 function go(t){if(S&&!S.ended)finish('quit');if(S&&S.ended)S=null;TAB=t;SET.tab=t;save.set();render();}
 function render(){renderNav();$('main').innerHTML=S?renderStudy():({study:renderStudyTab,stats:renderStats,analysis:renderAnalysis,list:renderList,rec:renderRec,settings:renderSettings}[TAB]||renderStudyTab)();window.scrollTo(0,0);}
 /* ---------- 学習タブ ---------- */
-const SLOTS=()=>{const wd=new Date().getDay();const sci=[1,3,5,0].includes(wd)
-  ?{key:'chemInorg',name:'化学 無機カード',deck:'chem',subs:subsOf('chem').filter(s=>s.startsWith('化学・無機'))}
-  :{key:'physDeriv',name:'物理 導出カード',deck:'phys',subs:[]};
-  return[{key:'kobun',name:'古文',deck:'kobun',subs:[]},{key:'kanbun',name:'漢文 句法',deck:'kanbun',subs:[]},{key:'math',name:'数学 公式の白紙再現',deck:'math',subs:[]},sci];};
+const SLOTS=()=>{const wd=new Date().getDay();const sci=[1,3,5,0].includes(wd) /* 11/15の計画: 月水金日=化学、火木土=物理 */
+  ?{key:'chemInorg',name:'化学 カード(有機・理論・無機)',deck:'chem',subs:subsOf('chem').filter(s=>/^化学・(有機|理論|無機)/.test(s)),min:10}
+  :{key:'physDeriv',name:'物理 導出カード',deck:'phys',subs:[],min:10};
+  return[{key:'kobun',name:'古文',deck:'kobun',subs:[],min:15},{key:'kanbun',name:'漢文 句法',deck:'kanbun',subs:[],min:10},{key:'math',name:'数学 公式の白紙再現',deck:'math',subs:[],min:10},sci];};
 function renderStudyTab(){
   const m=todayMsg(),L=dayLog(),sd=streak();let h='';
   /* 今日の一手: 残り日数・今日の状態・次にやる毎日枠を1枚に */
-  {const dueN=LVI().filter(i=>isDue(i.id)).length;const nextSlot=SLOTS().findIndex(s=>!L.slots[s.key]);const dC=daysTo(CHECK),dE=daysTo(EXAM);
-   const cta=nextSlot>=0?`<button class="btn" data-act="slot" data-i="${nextSlot}">▶ 毎日枠 · ${esc(SLOTS()[nextSlot].name)} 10分</button>`:dueN?`<button class="btn" data-act="menu" data-m="review">▶ 復習 ${dueN}枚</button>`:`<button class="btn" data-act="menu" data-m="new">▶ 新規10を見る</button>`;
-   h+=`<div class="hero"><div class="cd"><div><b>${dE}</b><span> 日 · 本番 1/16</span></div>${dC>0?`<div><b>${dC}</b><span> 日 · 10/31 判定(850)</span></div>`:''}${sd?`<div><b>🔥${sd}</b><span> 日連続</span></div>`:''}</div>
+  {const dueN=LVI().filter(i=>isDue(i.id)).length;const nextSlot=SLOTS().findIndex(s=>!L.slots[s.key]);const dC=daysTo(CHECK),dE=daysTo(EXAM);const leechN=LVI().filter(i=>isLeech(i.id)).length;
+   const cta=nextSlot>=0?`<button class="btn" data-act="slot" data-i="${nextSlot}">▶ 毎日枠 · ${esc(SLOTS()[nextSlot].name)} ${SLOTS()[nextSlot].min}分</button>`:dueN?`<button class="btn" data-act="menu" data-m="review">▶ 復習 ${dueN}枚</button>`:`<button class="btn" data-act="menu" data-m="new">▶ 新規10を見る</button>`;
+   h+=`<div class="hero"><div class="cd"><div><b>${dE}</b><span> 日 · 本番 1/16</span></div>${newOpen()?`<div><b>${daysTo(NEW_END)+1}</b><span> 日 · 新規締切 12/31</span></div>`:`<div><b>復習期</b><span> 新規なし</span></div>`}${leechN?`<div><b class="ng">${leechN}</b><span> 枚 · 要対策</span></div>`:''}${sd?`<div><b>🔥${sd}</b><span> 日連続</span></div>`:''}</div>
     <div class="msg">${m.html}</div><div class="cta">${cta}${dueN&&nextSlot>=0?`<button class="btn ghost" data-act="menu" data-m="review">復習 ${dueN}</button>`:''}<span class="tiny">毎日枠 ${SLOTS().filter(s=>L.slots[s.key]).length}/4 · 期限 ${dueN}</span></div></div>`;}
   if(PC&&RECORDS){const u=urgeLines();if(u.length>1)h+=`<div class="banner ng"><div class="urge">⏳ ${esc(u[0])}</div>${u.slice(1).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`;}
   if(PC&&FEEDBACK){const fbTitle=(FEEDBACK.match(/^#\s*(.+)$/m)||[])[1]||'Claudeからのフィードバック';const body=FEEDBACK.replace(/^#\s*.+\n?/,'').trim();const seen=META.fbSeen===FEEDBACK.length;
     h+=`<div class="card fb"><h2 style="color:var(--pp)">💬 ${esc(fbTitle)}</h2><details ${seen?'':'open'}><summary>${seen?'本文を開く':'本文を閉じる'}</summary><div class="claudebox" style="margin-top:8px">${esc(body)}</div></details><p class="tiny" style="margin:8px 0 0">07_ハブ/feedback/latest.md を Claude が更新すると、次のビルドでここに出る。</p></div>`;META.fbSeen=FEEDBACK.length;save.meta();}
   h+=lvCard();
-  const due=LVI().filter(i=>isDue(i.id));const fresh=LVI().filter(i=>!PROG[i.id]);const ws=weakSubs();const worst=LVI().filter(i=>PROG[i.id]&&PROG[i.id].lap>0);
+  const due=LVI().filter(i=>isDue(i.id));const fresh=LVI().filter(i=>!PROG[i.id]);const ws=weakSubs();const worst=LVI().filter(i=>PROG[i.id]&&PROG[i.id].lap>0);const leech=worst.filter(i=>isLeech(i.id));
   const slots=SLOTS().map((s,i)=>{const p=itemsOfL(s.deck).filter(x=>!s.subs.length||s.subs.includes(x.sub));const d=p.filter(x=>isDue(x.id)).length,nw=p.filter(x=>!PROG[x.id]).length;const ok=L.slots[s.key];
-    return`<div class="slot"><span class="dot" style="background:${DECK[s.deck].color}"></span><div class="t">${esc(s.name)}<small>期限${d} · 未学習${nw}</small></div>${ok?'<span class="ck">✓</span>':''}<button class="btn sm ${ok?'gray':''}" data-act="slot" data-i="${i}">${ok?'もう一度':'10分'}</button></div>`;}).join('');
+    return`<div class="slot"><span class="dot" style="background:${DECK[s.deck].color}"></span><div class="t">${esc(s.name)}<small>期限${d} · 未学習${nw}</small></div>${ok?'<span class="ck">✓</span>':''}<button class="btn sm ${ok?'gray':''}" data-act="slot" data-i="${i}">${ok?'もう一度':s.min+'分'}</button></div>`;}).join('');
   const nDone=SLOTS().filter(s=>L.slots[s.key]).length;
-  h+=`<div class="card"><div class="rowflex" style="justify-content:space-between"><h2 style="margin:0">今日のメニュー</h2><span class="muted">10月スプリント · 各10分で自動終了</span></div>
+  h+=`<div class="card"><div class="rowflex" style="justify-content:space-between"><h2 style="margin:0">今日のメニュー</h2><span class="muted">研磨期 · 古文15分・ほかは10分で自動終了</span></div>
    <div class="menu3" style="margin-top:10px">
-    <div class="mcard" style="grid-column:1/-1"><div class="rowflex" style="justify-content:space-between"><b>毎日枠 40分 <span class="muted">${nDone}/4 · 死守</span></b></div><div style="margin-top:6px">${slots}</div></div>
-    <div class="mcard"><b>忘却曲線の復習</b><div class="n">${due.length}項目</div><p>期限が来た項目(10分→1日→3日→7日→14日→30日→90日)</p><button class="btn sm" data-act="menu" data-m="review" ${due.length?'':'disabled'}>復習する</button></div>
+    <div class="mcard" style="grid-column:1/-1"><div class="rowflex" style="justify-content:space-between"><b>毎日枠 45分 <span class="muted">${nDone}/4 · 死守</span></b></div><div style="margin-top:6px">${slots}</div></div>
+    <div class="mcard"><b>忘却曲線の復習</b><div class="n">${due.length}項目</div><p>期限が来た項目を<b>忘れやすい順</b>に(失敗が多い・苦手・優先分野・遅れが大きいものから)</p><button class="btn sm" data-act="menu" data-m="review" ${due.length?'':'disabled'}>復習する</button></div>
     <div class="mcard"><b>弱点ドリル</b>${ws.length?`<div class="n" style="font-size:15px;line-height:1.4">${esc(DECK[ws[0].deck].name)} › ${esc(short(ws[0].sub))}</div><p>想起率${ws[0].a.rate}% · 苦手${ws[0].a.weak}(${ws[0].a.n}回) — この分野を集中</p><button class="btn sm" data-act="menu" data-m="weak" data-d="${ws[0].deck}" data-s="${esc(ws[0].sub)}">ドリル開始</button>`:`<div class="n">—</div><p>データが溜まると弱点分野を自動提案(8回以上回答した分野から)</p>`}</div>
-    <div class="mcard"><b>新規を入れる</b><div class="n">${fresh.length}項目 残</div><p>優先分野 → 教科配分(${DECKS.filter(x=>allocOf(x.id)>0).map(x=>x.name.slice(0,2)+allocOf(x.id)).join('・')||'均等'})の順に10</p><button class="btn sm" data-act="menu" data-m="new" ${fresh.length?'':'disabled'}>新規10を見る</button></div>
-    <div class="mcard"><b>つまずき解き直し</b><div class="n">${worst.length}項目</div><p>「もう一度」を押したことのある項目。多い順に15</p><button class="btn sm" data-act="menu" data-m="worst" ${worst.length?'':'disabled'}>解き直す</button></div>
+    <div class="mcard"><b>新規を入れる</b><div class="n">${budget().fresh}項目 残</div>${newOpen()?'':'<p class="warn">12/31で締切済み。毎日枠・今日の分には入らない</p>'}<p>優先分野 → 教科配分(${DECKS.filter(x=>allocOf(x.id)>0).map(x=>x.name.slice(0,2)+allocOf(x.id)).join('・')||'均等'})の順に10</p><button class="btn sm" data-act="menu" data-m="new" ${fresh.length?'':'disabled'}>新規10を見る</button></div>
+    <div class="mcard"><b>つまずき解き直し</b><div class="n">${leech.length?`<span class="ng">要対策 ${leech.length}</span> / `:''}${worst.length}項目</div><p>${LEECH}回以上忘れた「要対策」を先頭に、失敗が多い順に15。要対策は裏面の「Claudeに聞く」で覚え方を変える</p><button class="btn sm" data-act="menu" data-m="worst" ${worst.length?'':'disabled'}>解き直す</button></div>
    </div></div>`;
   /* カスタム学習 */
   const d=SET.deckSel,c=d==='all'?null:cfg(d);
@@ -468,7 +481,7 @@ function renderStudy(){
   h+=`<div class="q ${isK&&!mc?'serif':''} ${it.q.length>40?'long':''}">${esc(it.q)}${isK&&!mc?` <button class="spk" data-act="speak" title="読み上げ">🔈</button>`:''}</div>`;
   if(it.h)h+=`<div class="h">${esc(it.h)}</div>`;
   if(mc)h+=`<div class="choices">${S.order.map((k,pos)=>{let cl='';if(S.pick!=null){if(k===it.ans)cl='ok';else if(k===S.pick)cl='ng';}return`<button class="choice ${cl}" data-act="pick" data-k="${k}" ${S.pick!=null?'disabled':''}><span class="letter">${'ABCD'[pos]}</span><span>${esc(it.c[k])}</span></button>`;}).join('')}</div>`;
-  if(S.flip){h+=`<div class="a ${it.a.length<40&&!it.a.includes('\n')?'center':''}">${esc(it.a)}</div>`;if(it.x)h+=`<div class="x">${esc(it.x)}</div>`;if(it.xj)h+=`<div class="xj">${esc(it.xj)}</div>`;if(it.n)h+=`<div class="n"><b>ポイント</b>${esc(it.n)}</div>`;if(it.src)h+=`<div class="src">出典: ${esc(it.src)}</div>`;
+  if(S.flip){h+=`<div class="a ${it.a.length<40&&!it.a.includes('\n')?'center':''}">${esc(it.a)}</div>`;if(it.x)h+=`<div class="x">${esc(it.x)}</div>`;if(it.xj)h+=`<div class="xj">${esc(it.xj)}</div>`;if(it.n)h+=`<div class="n"><b>ポイント</b>${esc(it.n)}</div>`;if(it.src)h+=`<div class="src">出典: ${esc(it.src)}</div>`;if(isLeech(it.id))h+=`<div class="wt slow">⚠️ 要対策: ${PROG[it.id].lap}回忘れている。同じ見方で繰り返さず、下の「📋 Claudeに聞く」で理由・語呂・区別を作ってから評価する</div>`;
     if(wr)h+=`<div class="wt ${slow?'slow':''}">⏱ 書くまで ${Math.round((S.flipAt-S.ct)/1000)}秒${slow?` — ${SET.slowSec}秒超。「即答」は「書けた」扱い`:''}</div>`;}
   else if(wr)h+=`<div class="hint">✍️ 紙に書き切ってから答えを見る(${SET.slowSec}秒以内が目標)</div>`;
   else if(!mc)h+=`<div class="hint">${PC?'タップ / Space で答えを表示':'タップで答えを表示'}</div>`;
@@ -497,7 +510,7 @@ function rate(r){if(!S||!S.flip||S.ended)return;const it=cur(),id=it.id;const pr
   S.stats[r-1]++;S.uniq.add(id);if(!prev)S.newSeen++;if(nowGrad&&!wasGrad)S.grad++;
   S.hist={i:S.i,id,prev,r,reinsert,spent,deck:it.deck,pick:S.pick,firstToday,wasNew:!prev,grad:nowGrad&&!wasGrad,mc:it.type==='mc',mcok:S.pick===it.ans,slow};
   save.prog();save.log();S.i++;S.flip=false;S.pick=null;S.order=null;S.flipAt=null;S.ct=now();
-  toast(fs>=4?'4連続不正解 — 次回すぐ出す':(slow?'⏱ 遅い · ':'')+'次回: '+(st.box>=GRAD?(st.due?'定着 🎓(直前にもう一度)':'定着 🎓'):ivLabel(st.due-now())));
+  toast(r===1&&st.lap===LEECH?'⚠️ 要対策に入った('+LEECH+'回目) — 裏面の「Claudeに聞く」で覚え方を変える':fs>=4?'4連続不正解 — 次回すぐ出す':(slow?'⏱ 遅い · ':'')+'次回: '+(st.box>=GRAD?(st.due?'定着 🎓(直前にもう一度)':'定着 🎓'):ivLabel(st.due-now())));
   if(S.i>=S.q.length)return finish();render();}
 function undo(){if(!S||!S.hist||S.ended)return;const h=S.hist;if(h.prev)PROG[h.id]=h.prev;else delete PROG[h.id];if(h.reinsert!=null)S.q.splice(h.reinsert,1);
   const L=dayLog();L.n--;L.ms-=h.spent;L.r[h.r-1]--;if(h.firstToday)L.w--;if(h.wasNew)L.nw--;if(h.grad)L.g--;L.dk[h.deck]--;L.dkms[h.deck]-=h.spent;if(h.mc){L.q--;if(h.mcok)L.c--;}
@@ -538,7 +551,7 @@ function renderStats(){
    <div class="legendrow">${DECKS.map(d=>`<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join('')}</div>
    <p class="muted">14日で ${tot14}項目 / ${fmtMin(ms14)} · 目標達成 <b>${met}/14</b>日 · 1日平均 ${Math.round(tot14/14)}項目 · 学習した日 ${days.filter(x=>x.w).length}日</p></div>`;
   const dms={},dn={};Object.values(LOG).forEach(l=>{Object.entries(l.dkms||{}).forEach(([k,v])=>dms[k]=(dms[k]||0)+v);Object.entries(l.dk||{}).forEach(([k,v])=>dn[k]=(dn[k]||0)+v);});const mxm=Math.max(1,...Object.values(dms));
-  h+=`<div class="card"><h2>教科別の時間配分(通算)</h2>${DECKS.map(d=>`<div class="hbar"><span class="lb">${esc(d.name)}</span><div class="tr"><i style="width:${100*(dms[d.id]||0)/mxm}%;background:${d.color}"></i></div><span class="v">${fmtMin(dms[d.id]||0)}<small class="muted"> ${dn[d.id]||0}回</small></span></div>`).join('')}<p class="tiny">10月の毎日枠は 古文10・漢文10・数学10・化学/物理10。数学と国語に時間が寄っているかをここで確認する。</p></div>`;
+  h+=`<div class="card"><h2>教科別の時間配分(通算)</h2>${DECKS.map(d=>`<div class="hbar"><span class="lb">${esc(d.name)}</span><div class="tr"><i style="width:${100*(dms[d.id]||0)/mxm}%;background:${d.color}"></i></div><span class="v">${fmtMin(dms[d.id]||0)}<small class="muted"> ${dn[d.id]||0}回</small></span></div>`).join('')}<p class="tiny">研磨期の毎日枠は 古文15・漢文10・数学10・化学/物理10。化学と古文・漢文に時間が寄っているかをここで確認する。</p></div>`;
   const fc=forecast(7),fmx=Math.max(10,...fc.map(x=>x.n))*1.15;
   h+=`<div class="card"><h2>これから来る復習</h2><div class="chart"><div class="bar14 fc">${fc.map(x=>`<div class="b"><i style="height:${100*x.n/fmx}%"></i>${x.n?`<span style="bottom:${100*x.n/fmx}%">${x.n}</span>`:''}<em>${x.lbl}</em></div>`).join('')}</div></div><div class="barxlab"></div><p class="muted">${fc[0].n===0?'期限到来はゼロ。':fc[0].n>SET.dailyGoal?`今日の期限 ${fc[0].n} は目標を超えている。新規を止めて復習を2回に分ける。`:`今日の期限 ${fc[0].n}。夜のメインで消化できる。`}</p></div>`;
   const r7a=[0,0,0,0];for(let i=0;i<7;i++){const l=LOG[ymd(dayN(-i))];if(l&&l.r)l.r.forEach((v,k)=>r7a[k]+=v);}const r7t=r7a.reduce((a,b)=>a+b,0);const RC=['var(--ng)','var(--warn)','var(--bb)','var(--ok)'];
@@ -561,11 +574,11 @@ function buildAnalysisExport(){
   L.push('1) 現状の評価 — 教科別・分野別に「定着しているか/崩れているか」を、想起率・苦手数・失敗回数から判断');
   L.push('2) 弱点トップ3と、その根本原因の仮説(表面の想起率だけでなく、Lv1の失敗・連続失敗・手応えの偏りから)');
   L.push('3) 各弱点のトレーニング方法(このアプリの条件で再現できる形: 教科×分野×レベル×出題対象の指定)');
-  L.push('4) 次の7日間の毎日枠40分の中身(古文10・漢文10・数学10・化学or物理10 の配分を、必要なら組み替えて)');
-  L.push('5) 10/31の850到達に向けて、この暗記の進み方で足りているか。足りなければ何を増やし何を切るか');
+  L.push('4) 次の7日間の毎日枠45分の中身(古文15・漢文10・数学10・化学or物理10 の配分を、必要なら組み替えて)');
+  L.push('5) 下限880(確実点)・目標920に向けて、この暗記の進み方で足りているか。足りなければ何を増やし何を切るか');
   L.push('6) 新しく作るべきカード(分野と枚数)があれば提案。出力はJSON配列形式(deck, sub, q, a, n, lv)で最後にまとめて');
   L.push('7) 最後に、学習タブの先頭に出す短いフィードバック(見出し1行+本文10行以内)を「# 」で始まるMarkdownで。これを feedback/latest.md に保存する');
-  L.push('');L.push(`[受験者] 共通テスト ${EXAM}(あと${daysTo(EXAM)}日) · 10/31判定まで${daysTo(CHECK)}日 · 目標900/10月850/守り820 · 出力日 ${ymd()} · 端末 ${DEVICE}`);L.push('');
+  L.push('');L.push(`[受験者] 共通テスト ${EXAM}(あと${daysTo(EXAM)}日) · 新規締切12/31まで${daysTo(NEW_END)+1}日 · 要対策${LVI().filter(i=>isLeech(i.id)).length}枚 · 目標920/下限880(確実点)/推薦の目安800 · 出力日 ${ymd()} · 端末 ${DEVICE}`);L.push('');
   L.push('## 累計サマリー');L.push(`- カード ${all.total}枚: 着手${all.total-all.new} / 定着${all.done} / 定着間近${all.near} / 学習中${all.learn} / 苦手${all.weak} / 未学習${all.new} / 期限到来${all.due}`);
   L.push(`- 想起 延べ${T.n}回 · 想起率(普通以上) 通算${T.rate??'—'}% / 直近7日${retention(7)??'—'}% · 手応え内訳 もう一度${T.r[0]} 難しい${T.r[1]} 普通${T.r[2]} 簡単${T.r[3]}`);
   L.push(`- 総学習時間 ${fmtMin(T.ms)}(${T.days}日) · 連続${streak()}日(最長${bestStreak()}日) · 1枚${avgSec().toFixed(1)}秒 · 1日の目標 ${SET.dailyGoal}項目/${SET.timeGoal}分`);
@@ -578,9 +591,9 @@ function buildAnalysisExport(){
   if(MEMO.length){L.push('');L.push('## ミスメモ(最新20・解き直しで本人が書いたもの)');MEMO.slice(-20).forEach(m=>L.push(`- ${m.d} [${m.sub}] ${m.text}`));}
   if(RECORDS){const gs=examGroups();const f=gs.filter(g=>g.rows.length>=9&&!/記述/.test(g.src));L.push('');L.push('## 模試(scores.csv・共テ型フルのみ)');f.forEach(g=>L.push(`- ${g.date} ${g.src}: `+g.rows.map(r=>r['科目']+(scoreOf(r)??'—')).join(' ')+` 計${g.rows.reduce((a,r)=>a+(scoreOf(r)||0),0)}`));
     const mk=RECORDS.mistakes||[];if(mk.length){L.push('');L.push('## 誤答ログ(mistakes.csv・最新15)');mk.slice(-15).forEach(r=>L.push(`- ${r['回ID']} ${r['科目']} ${r['設問']} [${r['分野']}] 主因${r['主因']} → ${r['処方']}`));}}
-  L.push('');L.push('## 環境メモ');L.push('- SRS: 10分→1日→3日→7日→14日→30日→90日→定着。「もう一度」でbox0(苦手)に戻る。4連続失敗はセッション内で即再出題。');L.push('- 毎日枠(10月スプリント): 古文10分・漢文句法10分・数学公式の白紙再現10分・化学無機(月水金日)/物理導出(火木土)10分。');
-  L.push('- 計画の正本は Drive 10_共通テスト/01_計画/20261003_10月スプリント_8割後半.md と v2.1。カードは v2.1 の「出る範囲」に限定して作ってある。');
-  {const B=budget();L.push(`- 予算: 本番まで${B.D}日(総ざらい開始まで${B.study}日)。未学習(Lv≤${SET.lvMax}) ${B.fresh}枚 → 必要 ${B.need}枚/日、新規上限 ${SET.newN}、直近14日の実績 ${B.pace}枚/日。`);
+  L.push('');L.push('## 環境メモ');L.push('- SRS: 10分→1日→3日→7日→14日→30日→90日→定着。「もう一度」でbox0(苦手)に戻る。4連続失敗はセッション内で即再出題。');L.push('- 毎日枠(研磨期): 古文15分・漢文句法10分・数学公式の白紙再現10分・化学カード 有機/理論/無機(月水金日)/物理導出(火木土)10分。');
+  L.push('- 計画の正本は Drive 10_共通テスト/01_計画/20261115_本番までの計画_確実に880.md(単元・事故チェックリストは v2.1)。カードは v2.1 の「出る範囲」に限定して作ってある。');
+  {const B=budget();L.push(`- 予算: 本番まで${B.D}日(新規の締切12/31まで${B.study}日)。未学習(Lv≤${SET.lvMax}) ${B.fresh}枚 → 必要 ${B.need}枚/日、新規上限 ${SET.newN}、直近14日の実績 ${B.pace}枚/日。`);
    L.push(`- 新規の教科配分(%): ${DECKS.filter(d=>!d.aux).map(d=>d.name+' '+allocOf(d.id)).join(' / ')} · 優先分野: ${SET.prio.join('、')||'なし'} · 書いて再現 ${SET.writeMode?'ON':'OFF'}(${SET.slowSec}秒) · 復習の本番前寄せ ${SET.capExam?'ON':'OFF'} · 聞き流し確認(補助) ${ITEMS.filter(isAux).length}枚は${SET.incAux?'通常出題に含む':'教科選択時のみ'}`);}
   return L.join('\n');}
 function buildCardPrompt(it){const p=PROG[it.id];return['あなたは共通テストの家庭教師。以下の暗記カード1枚について日本語で解説して。','構成: 1) これは何を試す知識か(1〜2行) 2) 答えの導き方 or 覚え方(丸暗記でなく「なぜそうなるか」) 3) 共テでの出方・ひっかけ 4) 隣接する知識との区別(混同しやすいもの) 5) ミニ類題を1問(答えつき)',
@@ -624,12 +637,12 @@ function renderList(){const arr=listItems();
    <div class="rowflex" style="margin-top:8px"><label class="f">並び順</label><select data-act="lsort"><option value="deck" ${LSORT==='deck'?'selected':''}>教科順</option><option value="lap" ${LSORT==='lap'?'selected':''}>失敗が多い順</option><option value="due" ${LSORT==='due'?'selected':''}>期限が近い順</option><option value="recent" ${LSORT==='recent'?'selected':''}>最近やった順</option></select><span class="muted">${arr.length}項目</span>${arr.length?`<button class="btn sm ghost" data-act="listStart">この${Math.min(arr.length,100)}項目で学習</button>`:''}</div></div>
    <div class="card">${rows||'<p class="muted center">該当なし</p>'}${arr.length>LN?`<p style="margin-top:10px"><button class="btn block gray" data-act="more">さらに表示(残り${arr.length-LN})</button></p>`:''}</div>`;}
 /* ---------- 記録 ---------- */
-const TARGET={goal:900,sprint:850,guard:820,must:800},SUBJ=['英R','英L','国語','数IA','数IIBC','物理','化学','地理','情報'];
-const SUB_TGT={'英R':95,'英L':95,'国語':168,'数IA':82,'数IIBC':78,'物理':80,'化学':78,'地理':84,'情報':90}; /* 10月スプリント §1 の配点表(計850) */
-const KDATES={sprint:'2026-10-31',honban:'2027-01-16'};
+const TARGET={goal:920,floor:880,must:800},SUBJ=['英R','英L','国語','数IA','数IIBC','物理','化学','地理','情報'];
+const SUB_TGT={'英R':98,'英L':97,'国語':160,'数IA':85,'数IIBC':85,'物理':90,'化学':85,'地理':90,'情報':90}; /* 11/15の計画 §0 の下限(計880) */
+const KDATES={check:'2026-11-30',honban:'2027-01-16'};
 function daysTo(d){return Math.ceil((new Date(d+'T00:00:00+09:00')-Date.now())/864e5);}
 function shortSrc(src){const org=(src.match(/河合|東進|進研|駿台|代ゼミ|Z会|ベネッセ/)||[''])[0];const y=src.match(/(20\d\d)(本試|追試)/);if(!org&&y)return y[1]+y[2];
-  const n=(src.match(/第(\d+)回/)||[])[1],mo=(src.match(/(\d+)月/)||[])[1];return(org+' '+(/同日/.test(src)?'同日':org==='河合'&&n?`第${n}回`:mo?`${mo}月`:n?`第${n}回`:'')).trim()||src.slice(0,8);}
+  const n=(src.match(/第(\d+)回/)||[])[1],mo=(src.match(/(\d+)月/)||[])[1];return(org+' '+(/同日/.test(src)?'同日':/プレ/.test(src)?'プレ':org==='河合'&&n?`第${n}回`:mo?`${mo}月`:n?`第${n}回`:'')).trim()||src.slice(0,8);}
 function fullExams(){const f=examGroups().filter(g=>g.rows.length>=9&&g.rows.reduce((a,r)=>a+Number(r['満点']||0),0)===1000&&!/記述/.test(g.src));f.forEach(g=>g.total=g.rows.reduce((a,r)=>a+(scoreOf(r)||0),0));return f;}
 function gradeOf(x){return x>=1?['S','達成','ok']:x>=.95?['A','あと少し','ok']:x>=.88?['B','要強化','warn']:x>=.78?['C','弱点','ng']:['D','最弱','ng'];}
 function subjEval(){const gs=examGroups().filter(g=>!/記述/.test(g.src));const secs=RECORDS.sections||[];
@@ -639,28 +652,30 @@ function subjEval(){const gs=examGroups().filter(g=>!/記述/.test(g.src));const
     const weak=my.filter(r=>r['回ID'].startsWith(lastId)&&Number(r['配点'])>0&&Number(r['得点'])/Number(r['配点'])<.6).map(r=>({f:r['分野'],g:Number(r['得点']),m:Number(r['配点'])}));
     const g=last?gradeOf(last.v/tgt):['—','記録なし',''];
     return{s,hist,last,prev,avg3,tgt,gap:last?tgt-last.v:null,diff:last&&prev?last.v-prev.v:null,grade:g,weak,weakFrom:lastId};});}
-function urgeLines(){const full=fullExams();const last=full[full.length-1],prev=full[full.length-2];const d1=daysTo(KDATES.sprint),d2=daysTo(KDATES.honban);
-  const tg=d1>0?TARGET.sprint:TARGET.goal,dd=d1>0?d1:d2,tl=d1>0?'10/31':'本番';const out=[];
+function urgeLines(){const full=fullExams();const last=full[full.length-1],prev=full[full.length-2];const d2=daysTo(KDATES.honban);
+  const out=[];
   if(!last){out.push(`本番まであと${d2}日。1日は1回しか来ない。`);return out;}
-  const gap=tg-last.total;
-  out.push(`${tl}まであと${dd}日(本番まで${d2}日)。${tg}まで +${gap}点 = 1日 +${(gap/Math.max(dd,1)).toFixed(1)}点ずつ。今日サボった分は、明日の自分に上乗せされる。`);
-  if(prev&&last.total<prev.total)out.push(`前回の${shortSrc(prev.src)} ${prev.total} → 最新の${shortSrc(last.src)} ${last.total}(${last.total-prev.total})。勉強しているつもりでも、点は下がっている。`);
+  const gapF=TARGET.floor-last.total,gapG=TARGET.goal-last.total;
+  out.push(gapF>0?`本番まであと${d2}日。下限880まで +${gapF}点 = 1日 +${(gapF/Math.max(d2,1)).toFixed(1)}点ずつ(目標920まで +${gapG})。判定は確実点(△を引いた点)で行う。`:`下限880は越えた(${last.total})。目標920まで +${Math.max(0,gapG)}点。確実点でも越えているかを確かめる。`);
+  if(prev&&last.total<prev.total){const sameOrg=shortSrc(prev.src).split(' ')[0]===shortSrc(last.src).split(' ')[0];out.push(sameOrg?`前回の${shortSrc(prev.src)} ${prev.total} → 最新の${shortSrc(last.src)} ${last.total}(${last.total-prev.total})。勉強しているつもりでも、点は下がっている。`:`直前の${shortSrc(prev.src)} ${prev.total} → 最新の${shortSrc(last.src)} ${last.total}(${last.total-prev.total})。業者が違うので差の多くは模試の違い。ただ「確実に880」は、低く出る模試でも880を取るということ。`);}
   {const org=shortSrc(last.src).split(' ')[0];const same=full.slice(0,-1).filter(g=>shortSrc(g.src).split(' ')[0]===org).pop();
-   if(same&&same!==prev&&last.total<same.total)out.push(`同じ${org}の模試で比べると ${shortSrc(same.src)} ${same.total} → ${shortSrc(last.src)} ${last.total}(${last.total-same.total})。共テの勉強をしなかった2か月で、放っておいた分だけ点が落ちた。`);}
-  if(last.total<TARGET.must)out.push(`必達800にすら届いていない。東大推薦の目安(8割)を割る位置にいる。`);
+   if(same&&same!==prev&&last.total<same.total)out.push(`同じ${org}の模試で比べると ${shortSrc(same.src)} ${same.total} → ${shortSrc(last.src)} ${last.total}(${last.total-same.total})。下がった科目を下の科目別で確かめる。`);}
+  if(last.total<TARGET.must)out.push(`東大推薦の目安(8割=800)を割っている。`);
   return out;}
 function scoreOf(r){const v=r['時間内得点']!==''?r['時間内得点']:r['返却得点'];return v===''||v==null?null:Number(v);}
 function examGroups(){const g={};(RECORDS.scores||[]).forEach(r=>{const k=r['実施日']+'|'+r['出典'];(g[k]=g[k]||{date:r['実施日'],src:r['出典'],rows:[]}).rows.push(r);});return Object.values(g).sort((a,b)=>a.date<b.date?-1:1);}
 function csvCell(v){v=v==null?'':String(v);return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
 function renderRec(){let h='';if(PC&&RECORDS)h+=renderScores();h+=renderMemo();if(!PC)h+=`<div class="card"><h2>模試の記録</h2><p class="muted">模試の得点・誤答ログ・推移グラフは <b>PC版</b>(Drive 07_ハブ/共テハブ_PC.html)で見る。スマホ版は公開サイトなので入れていない。</p></div>`;return h;}
 function renderScores(){const gs=examGroups();const full=fullExams();
-  const W=640,H=240,P=34;const xs=full.map((g,k)=>P+(full.length>1?k*(W-2*P)/(full.length-1):(W-2*P)/2));const y=v=>H-P-14-(v-600)*(H-2*P-14)/400;
-  const lines=[['goal',TARGET.goal,'900 目標'],['sprint',TARGET.sprint,'850 10月'],['guard',TARGET.guard,'820 守り'],['must',TARGET.must,'800 必達']];
-  const svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">${[600,700,800,900,1000].map(v=>`<line x1="${P}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="4" y="${y(v)+3}">${v}</text>`).join('')}
-    ${lines.map(([k,v,l],i)=>`<line x1="${P}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="${k==='goal'?'var(--ok)':k==='must'?'var(--ng)':'var(--warn)'}" stroke-dasharray="4 4" opacity=".8"/><text x="${i%2?P+4:W-8}" y="${i===3?y(v)+11:y(v)-3}" text-anchor="${i%2?'start':'end'}">${l}</text>`).join('')}
-    <polyline fill="none" stroke="var(--bb)" stroke-width="2.5" points="${full.map((g,k)=>xs[k]+','+y(g.total)).join(' ')}"/>
-    ${full.map((g,k)=>`<circle cx="${xs[k]}" cy="${y(g.total)}" r="4.5" fill="var(--bb)"><title>${g.date} ${g.src} ${g.total}</title></circle><text x="${xs[k]}" y="${y(g.total)-9}" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">${g.total}</text><text x="${xs[k]}" y="${H-22}" text-anchor="middle">${g.date.slice(2).replace(/-/g,'/')}</text><text x="${xs[k]}" y="${H-7}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${esc(shortSrc(g.src))}</text>`).join('')}</svg>`;
-  const pc2=r=>{const s=scoreOf(r);return s==null?null:Math.round(100*s/Number(r['満点']));};const recent=gs.filter(g=>!/記述/.test(g.src)).slice(-6);
+  /* グラフは共テ型の全回(記述模試は除く)。9科目そろっていない回は1000点に換算して白丸で描く */
+  const pts=gs.filter(g=>!/記述/.test(g.src)).map(g=>{const t=g.rows.reduce((a,r)=>a+(scoreOf(r)||0),0),mx=g.rows.reduce((a,r)=>a+Number(r['満点']||0),0);const isFull=mx===1000&&g.rows.length>=9;return{date:g.date,src:g.src,total:isFull?t:Math.round(t*1000/Math.max(mx,1)),raw:t,mx,isFull};});
+  const W=Math.max(640,pts.length*78),H=240,P=34;const xs=pts.map((g,k)=>P+(pts.length>1?k*(W-2*P)/(pts.length-1):(W-2*P)/2));const ymin=Math.min(600,Math.floor(Math.min(...pts.map(g=>g.total),1000)/100)*100);const y=v=>H-P-14-(v-ymin)*(H-2*P-14)/(1000-ymin);
+  const lines=[['goal',TARGET.goal,'920 目標'],['floor',TARGET.floor,'880 下限'],['must',TARGET.must,'800 推薦の目安']];
+  const svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:${W>640?W*0.85:0}px" role="img">${[...Array((1000-ymin)/100+1).keys()].map(i=>ymin+i*100).map(v=>`<line x1="${P}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="4" y="${y(v)+3}">${v}</text>`).join('')}
+    ${lines.map(([k,v,l],i)=>`<line x1="${P}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="${k==='goal'?'var(--ok)':k==='must'?'var(--ng)':'var(--warn)'}" stroke-dasharray="4 4" opacity=".8"/><text x="${i?P+4:W-8}" y="${i===2?y(v)+11:y(v)-3}" text-anchor="${i?'start':'end'}">${l}</text>`).join('')}
+    <polyline fill="none" stroke="var(--bb)" stroke-width="2.5" points="${pts.map((g,k)=>xs[k]+','+y(g.total)).join(' ')}"/>
+    ${pts.map((g,k)=>`<circle cx="${xs[k]}" cy="${y(g.total)}" r="4.5" fill="${g.isFull?'var(--bb)':'#fff'}" stroke="var(--bb)" stroke-width="2"><title>${g.date} ${g.src} ${g.isFull?g.total:g.raw+'/'+g.mx+' → 1000点換算 '+g.total}</title></circle><text x="${xs[k]}" y="${y(g.total)-9}" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">${g.total}</text><text x="${xs[k]}" y="${H-22}" text-anchor="middle">${g.date.slice(2).replace(/-/g,'/')}</text><text x="${xs[k]}" y="${H-7}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${esc(shortSrc(g.src))}</text>`).join('')}</svg>`;
+  const pc2=r=>{const s=scoreOf(r);return s==null?null:Math.round(100*s/Number(r['満点']));};const recent=gs.filter(g=>!/記述/.test(g.src));
   const tbl=`<table class="stats"><tr><th>回</th>${SUBJ.map(s=>`<th>${s}</th>`).join('')}<th>計</th></tr>${recent.map(g=>{const m=Object.fromEntries(g.rows.map(r=>[r['科目'],r]));const tot=g.rows.reduce((a,r)=>a+(scoreOf(r)||0),0),mx=g.rows.reduce((a,r)=>a+Number(r['満点']||0),0);
     return`<tr><td class="dom tiny">${g.date}<br>${esc(g.src.slice(0,18))}</td>${SUBJ.map(s=>{const r=m[s];if(!r)return'<td class="muted">—</td>';const p=pc2(r);return`<td style="${p==null?'':p<60?'background:#fdeaea':p<80?'background:#fdf3e0':''}">${scoreOf(r)??'—'}<small class="muted">/${r['満点']}</small></td>`;}).join('')}<td><b>${tot}</b><small class="muted">/${mx}</small></td></tr>`;}).join('')}</table>`;
   const mk=RECORDS.mistakes||[];const cause={};mk.forEach(r=>{const c=(r['主因']||'?').trim();cause[c]=(cause[c]||0)+1;});const tags={A:'知識',B:'解法',C:'読解',D:'計算',E:'時間',F:'形式'};
@@ -676,17 +691,17 @@ function renderScores(){const gs=examGroups();const full=fullExams();
   const lagSum=lag.reduce((a,e)=>a+e.gap,0),top3=lag.slice(0,3),top3Sum=top3.reduce((a,e)=>a+e.gap,0);
   const allWeak=ev.flatMap(e=>e.weak.map(w=>({s:e.s,...w,r:w.g/w.m}))).sort((a,b)=>a.r-b.r).slice(0,6);
   const ana=[
-    lag.length?`<li><b class="ng">弱い順(10/31目標との差)</b>: ${lag.map(e=>`${e.s} ${e.last.v}/${e.tgt}(-${e.gap})`).join('、')}。不足${lagSum}点のうち <b>${top3.map(e=>e.s).join('・')}</b> の3教科で${top3Sum}点(${Math.round(100*top3Sum/Math.max(lagSum,1))}%)。</li>`:'',
-    drop.length?`<li><b class="ng">前回から下がった</b>: ${drop.map(e=>`${e.s} ${e.prev.v}→${e.last.v}(${e.diff})`).join('、')}。</li>`:'',
+    lag.length?`<li><b class="ng">弱い順(下限との差)</b>: ${lag.map(e=>`${e.s} ${e.last.v}/${e.tgt}(-${e.gap})`).join('、')}。不足${lagSum}点のうち <b>${top3.map(e=>e.s).join('・')}</b> の3教科で${top3Sum}点(${Math.round(100*top3Sum/Math.max(lagSum,1))}%)。</li>`:'',
+    drop.length?`<li><b class="ng">前回から下がった</b>: ${drop.map(e=>`${e.s} ${e.prev.v}→${e.last.v}(${e.diff})`).join('、')}。${drop.some(e=>shortSrc(e.prev.src).split(' ')[0]!==shortSrc(e.last.src).split(' ')[0])?'<span class="muted">業者が違う回との比較を含む。模試によって点が動きやすい科目として見る。</span>':''}</li>`:'',
     allWeak.length?`<li><b class="warn">得点率60%未満の大問</b>: ${allWeak.map(w=>`${w.s} ${esc(w.f)} ${w.g}/${w.m}(${Math.round(100*w.r)}%)`).join('、')}。</li>`:'',
     good.length?`<li><b class="ok">守れている</b>: ${good.map(e=>`${e.s} ${e.last.v}`).join('、')}。ここに時間を足しても点は増えない。</li>`:'',
   ].join('');
   return`<div class="card" style="border-color:#f3c9c9"><h2 style="color:var(--ng)">⏳ ${esc(u[0])}</h2>${u.slice(1).map(x=>`<p style="margin:4px 0;color:var(--ng)">${esc(x)}</p>`).join('')}
     <h2 style="margin-top:14px">現状分析 <span class="muted" style="font-weight:400">最新の模試(${last?esc(shortSrc(last.src))+' '+last.date:'—'})基準・CSVから自動</span></h2><ul style="margin:6px 0 0 18px;line-height:1.8">${ana}</ul></div>
-   <div class="card"><h2>科目別の評価 <span class="muted" style="font-weight:400">10/31目標(計850)に対する最新得点</span></h2><div class="tblwrap"><table class="stats"><tr><th>科目</th><th>評価</th><th>最新</th><th>前回比</th><th>直近3回平均</th><th>10/31目標</th><th>差</th><th>60%未満の大問</th></tr>${evRows}</table></div>
-    <p class="tiny">評価 = 最新得点 ÷ 10/31目標: S 達成 / A 95%以上 / B 88%以上 / C 78%以上 / D それ未満。大問は sections.csv にある直近の回。</p></div>
-  <div class="card"><h2>共テ型フル模試の合計(1000点) <span class="muted" style="font-weight:400">最新 ${last?last.total+' ('+last.date+')':'—'} · 10/31目標まで ${last?TARGET.sprint-last.total:'—'}</span></h2>${svg}<p class="tiny">正本: Drive 02_記録/scores.csv(ビルド ${esc(BUILD)} 時点)</p></div>
-   <div class="card"><h2>科目別(直近6回・記述模試は除く)</h2><div class="tblwrap">${tbl}</div><p class="tiny">赤 60%未満 / 橙 80%未満</p></div>
+   <div class="card"><h2>科目別の評価 <span class="muted" style="font-weight:400">下限(計880)に対する最新得点</span></h2><div class="tblwrap"><table class="stats"><tr><th>科目</th><th>評価</th><th>最新</th><th>前回比</th><th>直近3回平均</th><th>下限</th><th>差</th><th>60%未満の大問</th></tr>${evRows}</table></div>
+    <p class="tiny">評価 = 最新得点 ÷ 下限: S 達成 / A 95%以上 / B 88%以上 / C 78%以上 / D それ未満。大問は sections.csv にある直近の回。</p></div>
+  <div class="card"><h2>共テ型フル模試の合計(1000点) <span class="muted" style="font-weight:400">最新 ${last?last.total+' ('+last.date+')':'—'} · 下限880まで ${last?(last.total>=TARGET.floor?'達成':'+'+(TARGET.floor-last.total)):'—'}</span></h2><div class="tblwrap">${svg}</div><p class="tiny">共テ型の全回。白丸は9科目そろっていない回(1000点に換算)。正本: Drive 02_記録/scores.csv(ビルド ${esc(BUILD)} 時点)</p></div>
+   <div class="card"><h2>科目別(全回・記述模試は除く)</h2><div class="tblwrap">${tbl}</div><p class="tiny">赤 60%未満 / 橙 80%未満</p></div>
    <div class="card"><h2>誤答ログ(mistakes.csv)</h2><div class="chiprow">${Object.entries(cause).map(([k,v])=>`<span class="pill">${esc(k)} ${esc(tags[k]||'')} ${v}</span>`).join(' ')}</div><div class="tblwrap"><table class="stats"><tr><th>回</th><th>科目</th><th>設問</th><th>分野</th><th>因</th><th>処方</th></tr>${mrows||'<tr><td colspan=6 class="muted">まだなし</td></tr>'}</table></div></div>
    <div class="card"><h2>大問別(sections.csv)</h2><div class="tblwrap"><table class="stats"><tr><th>回</th><th>大問</th><th>分野</th><th>得点</th><th>メモ</th></tr>${sec||'<tr><td colspan=5 class="muted">まだなし</td></tr>'}</table></div>
     <details style="margin-top:10px"><summary>scores.csv に1行足す(CSV行を作ってコピー)</summary><div style="margin-top:8px"><div class="rowflex"><input id="sfDate" type="date" value="${ymd()}"><input id="sfSrc" type="text" placeholder="出典 例: 2025追試" style="width:auto;flex:1"></div>
@@ -706,16 +721,16 @@ function merge(p){if(!p||typeof p!=='object')throw new Error('形式が不正');
 function renderSettings(){const info=[META.lastExport?'最終書き出し '+new Date(META.lastExport).toLocaleString('ja-JP'):'書き出し履歴なし',META.lastImport?'最終取り込み '+new Date(META.lastImport).toLocaleString('ja-JP'):'取り込み履歴なし'].join(' ／ ');
   const chip=(key,val,label)=>`<button class="chip ${SET[key]===val?'on':''}" data-act="set" data-k="${key}" data-v="${val}">${label}</button>`;
   let h=`<div class="card"><h2>1日の目標</h2><div class="chiprow"><label class="f">項目数/日</label>${[20,40,60,100].map(v=>chip('dailyGoal',v,String(v))).join('')}</div><div class="chiprow"><label class="f">時間/日</label>${[15,25,40,60].map(v=>chip('timeGoal',v,v+'分')).join('')}</div>
-   <p class="tiny">毎日枠40分(4×10分)で約${Math.round(40*60/avgSec()/1.3)}項目。「学習した項目」は同じ項目を1日に何度復習しても1回と数える。1枚あたりの実測は ${avgSec().toFixed(1)}秒。</p>
+   <p class="tiny">毎日枠45分(古文15+10分×3)で約${Math.round(45*60/avgSec()/1.3)}項目。「学習した項目」は同じ項目を1日に何度復習しても1回と数える。1枚あたりの実測は ${avgSec().toFixed(1)}秒。</p>
    <div class="chiprow" style="margin-top:8px"><label class="f">読み上げ(古文)</label><button class="chip ${SET.tts?'on':''}" data-act="tts">${SET.tts?'ON':'OFF'}</button></div></div>`;
   /* 新規の教科配分 */
   {const sum=DECKS.filter(d=>!d.aux).reduce((a,d)=>a+allocOf(d.id),0);const B=budget();
-   h+=`<div class="card"><h2>新規カードの教科配分 <span class="muted" style="font-weight:400;font-size:13px">合計 ${sum}%${sum&&sum!==100?'(100でなくてよい。比率で使う)':''}</span></h2><p class="muted" style="margin:0 0 6px">「今日の分」「新規のみ」「新規10」で複数教科から新規を出すときの比率。0の教科は、他が尽きるまで新規を出さない(復習は普通に出る)。初期値は 10/7 の科目別方針(伸び代: 国語・数学・物理・化学。英語・地理・情報は守れているので足さない)。</p>
+   h+=`<div class="card"><h2>新規カードの教科配分 <span class="muted" style="font-weight:400;font-size:13px">合計 ${sum}%${sum&&sum!==100?'(100でなくてよい。比率で使う)':''}</span></h2><p class="muted" style="margin:0 0 6px">「今日の分」「新規のみ」「新規10」で複数教科から新規を出すときの比率。0の教科は、他が尽きるまで新規を出さない(復習は普通に出る)。初期値は 11/15 の計画(化学=880の要・古文漢文・数学の公式。英語・地理・情報は守れているので足さない)。</p>
     ${DECKS.filter(d=>!d.aux).map(d=>`<div class="allocrow"><span class="nm"><span class="dot" style="background:${d.color}"></span> ${esc(d.name)}</span><div class="chiprow">${[0,10,20,30,40,50].map(v=>`<button class="chip ${allocOf(d.id)===v?'on':''}" data-act="alloc" data-d="${d.id}" data-v="${v}">${v}</button>`).join('')}</div><span class="tiny">未学習 ${B.byDeck[d.id]||0}</span></div>`).join('')}
-    <p style="margin:10px 0 0"><button class="chip" data-act="allocreset">↺ 初期値(数30・古文30・化学20・物理20)に戻す</button></p></div>`;
+    <p style="margin:10px 0 0"><button class="chip" data-act="allocreset">↺ 初期値(化学30・古文30・数学20・漢文10・物理10)に戻す</button></p></div>`;
    /* 優先分野 */
-   const focus=['math','phys','chem','geo'];
-   h+=`<div class="card"><h2>優先分野 <span class="muted" style="font-weight:400;font-size:13px">${SET.prio.length}分野</span></h2><p class="muted" style="margin:0 0 6px">ここに入れた分野の新規カードを、同じ教科の中で先に出す。初期値は河合9/26・7月の大問別で60%未満だった分野(log・微積・図形の性質・波動・地図読み)。模試のたびに入れ替える。</p>
+   const focus=['math','chem','kobun','kanbun','phys','geo'];
+   h+=`<div class="card"><h2>優先分野 <span class="muted" style="font-weight:400;font-size:13px">${SET.prio.length}分野</span></h2><p class="muted" style="margin:0 0 6px">ここに入れた分野の新規カードを、同じ教科の中で先に出す。初期値は 11/15 の計画の重点(統計・データ・図形と計量・三角関数/化学の平衡・電池・有機/古文の助動詞・識別/漢文の再読文字・否定・反語/物理の導出と事故)。模試のたびに入れ替える。</p>
     ${focus.map(dk=>`<div class="fstep" style="margin-top:10px"><span class="dot" style="background:${DECK[dk].color}"></span> ${esc(DECK[dk].name)}</div><div class="chiprow">${subsOf(dk).map(s=>`<button class="chip ${SET.prio.includes(s)?'on':''}" data-act="prio" data-s="${esc(s)}">${esc(short(s))}</button>`).join('')}</div>`).join('')}
     ${SET.prio.filter(s=>!focus.some(dk=>subsOf(dk).includes(s))).length?`<p class="tiny">他: ${SET.prio.filter(s=>!focus.some(dk=>subsOf(dk).includes(s))).map(esc).join('・')}</p>`:''}</div>`;
    /* 出題ルール */
@@ -743,7 +758,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.tab)return go(b.dataset.tab);if(b.tagName==='SELECT')return;
   const a=b.dataset.act;
   switch(a){
-    case'slot':{const s=SLOTS()[+b.dataset.i];const ids=itemsOfL(s.deck).filter(x=>!s.subs.length||s.subs.includes(x.sub)).map(x=>x.id);startSession('毎日枠 · '+s.name,ids,{scope:'today',newN:8,min:10,lim:0,slot:s.key});break;}
+    case'slot':{const s=SLOTS()[+b.dataset.i];const ids=itemsOfL(s.deck).filter(x=>!s.subs.length||s.subs.includes(x.sub)).map(x=>x.id);startSession('毎日枠 · '+s.name,ids,{scope:'today',newN:Math.round(8*s.min/10),min:s.min,lim:0,slot:s.key});break;}
     case'menu':{const m=b.dataset.m;if(m==='review')startSession('忘却曲線の復習',LVI().map(i=>i.id),{scope:'review',lim:60});
       else if(m==='new')startSession('新規10',LVI().map(i=>i.id),{scope:'new',newN:10,lim:10});
       else if(m==='worst')startSession('つまずき解き直し',LVI().map(i=>i.id),{scope:'worst',lim:15});
